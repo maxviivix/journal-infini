@@ -1,0 +1,14 @@
+{
+  "name": "projet-edition",
+  "version": "1.0.0",
+  "description": "p5.js note project with MongoDB-backed storage",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "mongoose": "^8.6.0"
+  }
+}
+
