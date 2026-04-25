@@ -1,20 +1,99 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="fr">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Carnet numérique interactif</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Journal infini</title>
     <link rel="stylesheet" href="style.css" />
-    <script src="https://cdn.jsdelivr.net/npm/p5@1.9.0/lib/p5.min.js"></script>
-    <script src="sketch.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-database-compat.js"></script>
+    <script src="firebase-config.js"></script>
+    <script src="journal-sync.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/p5@1.9.2/lib/p5.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+    <script defer src="sketch.js"></script>
   </head>
   <body>
-    <div id="app">
-      <div id="book">
-        <div class="page left"></div>
-        <div class="binding"></div>
-        <div class="page right"></div>
-        <div id="page-canvas-wrapper"></div>
+    <div id="app" class="mode-desktop">
+      <div id="canvas-stage">
+        <div id="canvas-wrap"></div>
+        <div id="world-layer"></div>
+      </div>
+
+      <div id="toolbar">
+        <button id="btn-new-block" type="button" class="tb-btn">
+          <span class="tb-icon" aria-hidden="true">✚</span>
+          <span class="tb-label"><span class="lbl-full">Nouveau bloc</span><span class="lbl-short">Bloc</span></span>
+        </button>
+        <label class="file-btn tb-btn" for="photo-input">
+          <span class="tb-icon" aria-hidden="true">🖼</span>
+          <span class="tb-label"><span class="lbl-full">Importer une photo</span><span class="lbl-short">Photo</span></span>
+        </label>
+        <input id="photo-input" type="file" accept="image/*" />
+        <button id="btn-effects" type="button" class="tb-btn">
+          <span class="tb-icon" aria-hidden="true">✨</span>
+          <span class="tb-label"><span class="lbl-full">Changer l'effet</span><span class="lbl-short">Effets</span></span>
+        </button>
+        <button id="btn-export-map" type="button" class="tb-btn">
+          <span class="tb-icon" aria-hidden="true">🗺</span>
+          <span class="tb-label"><span class="lbl-full">Exporter la map (PDF)</span><span class="lbl-short">Map</span></span>
+        </button>
+        <button id="btn-export-json" type="button" class="tb-btn">
+          <span class="tb-icon" aria-hidden="true">↥</span>
+          <span class="tb-label"><span class="lbl-full">Exporter JSON</span><span class="lbl-short">JSON</span></span>
+        </button>
+        <label class="file-btn tb-btn" for="json-input">
+          <span class="tb-icon" aria-hidden="true">↧</span>
+          <span class="tb-label"><span class="lbl-full">Importer JSON</span><span class="lbl-short">Import</span></span>
+        </label>
+        <input id="json-input" type="file" accept="application/json,.json" />
+        <button id="btn-share-qr" type="button" class="tb-btn">
+          <span class="tb-icon" aria-hidden="true">⎘</span>
+          <span class="tb-label"><span class="lbl-full">Partager</span><span class="lbl-short">Partager</span></span>
+        </button>
+        <label id="minimap-toggle" class="tb-btn tb-label-only">
+          <input id="chk-minimap" type="checkbox" checked />
+          <span class="lbl-full">🧭 Minimap</span>
+          <span class="lbl-short">Carte</span>
+        </label>
+        <button id="btn-ui-mode" type="button" class="tb-btn tb-btn-mode">
+          <span class="tb-icon mode-desktop-only" aria-hidden="true">📱</span>
+          <span class="tb-icon mode-mobile-only" aria-hidden="true">🖥</span>
+          <span class="tb-label">
+            <span class="lbl-full mode-desktop-only">Mode mobile</span>
+            <span class="lbl-full mode-mobile-only">Mode bureau</span>
+            <span class="lbl-short mode-desktop-only">Mobile</span>
+            <span class="lbl-short mode-mobile-only">Bureau</span>
+          </span>
+        </button>
+      </div>
+
+      <div id="effects-panel" hidden>
+        <h3>Effets disponibles</h3>
+        <div id="effects-list"></div>
+      </div>
+      <button id="share-hint-btn" type="button" class="share-hint-btn" hidden title="Copier l’URL de partage">
+        ⤴
+      </button>
+
+      <div id="share-modal" class="share-modal" hidden>
+        <div class="share-modal-inner">
+          <button type="button" id="share-modal-close" class="share-modal-close" aria-label="Fermer">×</button>
+          <p class="share-modal-title">Scannez pour ouvrir ce journal</p>
+          <div id="qrcode-host"></div>
+          <p class="share-modal-hint">Même URL que dans la barre d’adresse</p>
+        </div>
+      </div>
+
+      <div id="zoom-indicator">100%</div>
+      <div id="save-indicator" aria-live="polite">
+        <span class="save-dot" aria-hidden="true"></span>
+        <span class="save-text">Sauvegardé</span>
+      </div>
+      <div id="minimap-wrap">
+        <canvas id="minimap" width="220" height="140"></canvas>
       </div>
     </div>
   </body>
