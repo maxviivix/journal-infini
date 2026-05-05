@@ -239,6 +239,44 @@ body {
   font-size: 15px;
 }
 
+.effect-section {
+  border: 1px solid var(--accent);
+  background: var(--cream-card);
+  padding: 8px;
+}
+
+.effect-title {
+  font-family: var(--font-ui);
+  font-size: 14px;
+  opacity: 0.8;
+  margin-bottom: 6px;
+}
+
+.effect-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.fx-range {
+  width: 100%;
+}
+
+.fx-output {
+  min-width: 52px;
+  text-align: right;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  opacity: 0.75;
+}
+
+.effect-hint {
+  margin-top: 6px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  opacity: 0.7;
+}
+
 #zoom-indicator {
   position: fixed;
   right: 14px;

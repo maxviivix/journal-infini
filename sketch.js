@@ -5,6 +5,7 @@ const state = {
   camera: { x: 0, y: 0, zoom: 1, updatedAt: 0 },
   blocks: [],
   photos: [],
+  effectsUi: { selectionOpacity: 1 },
   wordEffects: {},
   wordCounts: {},
   wordProgress: {},
@@ -308,7 +309,24 @@ function bindDOM() {
   dom.effectsList.innerHTML = `
     <div class="effect-option">Effets automatiques aléatoires par mot répété</div>
     <div class="effect-option">Rouge progressif, grossissement, rotation, tremblement, fondu, chaos</div>
+    <div class="effect-section">
+      <div class="effect-title">Opacité (sélection)</div>
+      <div class="effect-row">
+        <input id="fx-opacity" class="fx-range" type="range" min="10" max="100" step="1" value="100" />
+        <output id="fx-opacity-val" class="fx-output">100%</output>
+      </div>
+      <div class="effect-hint">Sélectionne un bloc ou une photo, puis ajuste.</div>
+    </div>
   `;
+
+  dom.fxOpacity = document.getElementById("fx-opacity");
+  dom.fxOpacityVal = document.getElementById("fx-opacity-val");
+  dom.fxOpacity?.addEventListener("input", () => {
+    const pct = clamp(Number(dom.fxOpacity.value) || 100, 10, 100);
+    state.effectsUi.selectionOpacity = pct / 100;
+    if (dom.fxOpacityVal) dom.fxOpacityVal.textContent = `${pct}%`;
+    applySelectionOpacity();
+  });
 
   dom.btnNew.addEventListener("click", createRandomBlockNearLast);
   dom.btnEffects.addEventListener("click", () => {
@@ -576,11 +594,17 @@ function onTouchEnd(e) {
 }
 
 async function exportFullMap() {
-  if (!window.html2canvas) return;
-  const prev = dom.world.style.transform;
-  dom.world.style.transform = "translate(0px, 0px) scale(1)";
-  await new Promise((r) => requestAnimationFrame(r));
+  // Tentative d'export vectoriel (SVG->PDF). Fallback raster sinon.
+  try {
+    const ok = await exportFullMapVectorPdf();
+    if (ok) return;
+  } catch (_e) {
+    // ignore and fallback
+  }
+  await exportFullMapRaster();
+}
 
+function getMapBoundsInStagePx() {
   const stage = dom.canvasStage.getBoundingClientRect();
   const nodes = [...dom.world.querySelectorAll(".node, .photo")];
   let minX = Infinity;
@@ -593,7 +617,7 @@ async function exportFullMap() {
     minY = 0;
     maxX = 400;
     maxY = 300;
-        } else {
+  } else {
     for (const el of nodes) {
       const r = el.getBoundingClientRect();
       minX = Math.min(minX, r.left - stage.left);
@@ -602,6 +626,163 @@ async function exportFullMap() {
       maxY = Math.max(maxY, r.bottom - stage.top);
     }
   }
+
+  return { stage, nodes, minX, minY, maxX, maxY };
+}
+
+function svgEscapeText(s) {
+  return String(s)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
+function wrapTextLines(text, maxCharsPerLine) {
+  const paragraphs = String(text || "").replace(/\r/g, "").split("\n");
+  const out = [];
+  for (const para of paragraphs) {
+    if (!para.trim()) {
+      out.push("");
+      continue;
+    }
+    const words = para.split(/\s+/).filter(Boolean);
+    let line = "";
+    for (const w of words) {
+      if (!line) {
+        line = w;
+        continue;
+      }
+      if ((line.length + 1 + w.length) <= maxCharsPerLine) {
+        line += ` ${w}`;
+      } else {
+        out.push(line);
+        line = w;
+      }
+    }
+    if (line) out.push(line);
+  }
+  return out;
+}
+
+function buildMapSvgString(items, bounds, paddingPx = 80) {
+  const bw = Math.max(1, Math.ceil(bounds.maxX - bounds.minX + 2 * paddingPx));
+  const bh = Math.max(1, Math.ceil(bounds.maxY - bounds.minY + 2 * paddingPx));
+  const M = paddingPx;
+
+  const bg = "#f0ebe0";
+  const spacing = 24;
+  const dotColor = "rgba(200,191,170,0.5)";
+
+  let body = "";
+  body += `<rect x="0" y="0" width="${bw}" height="${bh}" fill="${bg}"></rect>`;
+  body += `<defs>
+    <pattern id="p-dots" width="${spacing}" height="${spacing}" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="1" fill="${dotColor}"></circle>
+    </pattern>
+  </defs>`;
+  body += `<rect x="0" y="0" width="${bw}" height="${bh}" fill="url(#p-dots)"></rect>`;
+
+  for (const it of items) {
+    const x = it.x - bounds.minX + M;
+    const y = it.y - bounds.minY + M;
+    const opacity = clamp(Number(it.o ?? 1), 0.05, 1);
+    if (it.type === "block") {
+      const w = Math.max(getMinBlockWidth(), Number(it.w) || 320);
+      const h = 140;
+      const padX = 10;
+      const padTop = 52;
+      const fontSize = 22;
+      const charsPerLine = Math.max(10, Math.floor((w - padX * 2) / (fontSize * 0.55)));
+      const lines = wrapTextLines(it.text || "", charsPerLine).slice(0, 12);
+
+      body += `<g opacity="${opacity}">`;
+      body += `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#faf7f2" stroke="#c8bfaa" stroke-width="1"></rect>`;
+      body += `<line x1="${x + 10}" y1="${y + 34}" x2="${x + w - 10}" y2="${y + 34}" stroke="#e0d8cc" stroke-width="1"></line>`;
+      body += `<text x="${x + padX}" y="${y + padTop}" fill="#302a22" font-family="AppHelvetica, Helvetica, Arial, sans-serif" font-size="${fontSize}" xml:space="preserve">`;
+      for (let i = 0; i < lines.length; i += 1) {
+        const line = svgEscapeText(lines[i]);
+        const dy = i === 0 ? 0 : Math.round(fontSize * 1.25);
+        body += `<tspan x="${x + padX}" dy="${dy}">${line}</tspan>`;
+      }
+      body += `</text>`;
+      body += `</g>`;
+    } else if (it.type === "photo") {
+      const w = Math.max(130, Number(it.w) || 240);
+      const h = Math.max(100, Number(it.h) || 180);
+      const r = Number(it.r) || 0;
+      const cx = x + w / 2;
+      const cy = y + h / 2;
+      body += `<g opacity="${opacity}" transform="rotate(${(r * 180) / Math.PI} ${cx} ${cy})">`;
+      body += `<rect x="${x - 12}" y="${y - 12}" width="${w + 24}" height="${h + 42}" fill="#ffffff" stroke="none"></rect>`;
+      if (it.src) {
+        body += `<image x="${x}" y="${y}" width="${w}" height="${h}" href="${it.src}" preserveAspectRatio="xMidYMid slice"></image>`;
+      }
+      body += `</g>`;
+    }
+  }
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${bw}" height="${bh}" viewBox="0 0 ${bw} ${bh}">
+    ${body}
+  </svg>`;
+}
+
+async function exportFullMapVectorPdf() {
+  const { jsPDF } = window.jspdf || {};
+  const svg2pdf = window.svg2pdf || (window.svg2pdfjs && window.svg2pdfjs.svg2pdf);
+  if (!jsPDF || !svg2pdf) return false;
+
+  const prev = dom.world.style.transform;
+  dom.world.style.transform = "translate(0px, 0px) scale(1)";
+  await new Promise((r) => requestAnimationFrame(r));
+  try {
+    const b = getMapBoundsInStagePx();
+    const items = [
+      ...state.blocks.map((x) => ({ ...x, type: "block" })),
+      ...state.photos.map((x) => ({ ...x, type: "photo" })),
+    ];
+    const svgStr = buildMapSvgString(items, b, 80);
+
+    const svgEl = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svgEl.innerHTML = svgStr.replace(/^<svg[^>]*>/, "").replace(/<\/svg>\s*$/, "");
+    const vb = /viewBox="([^"]+)"/.exec(svgStr);
+    const w = /width="([^"]+)"/.exec(svgStr);
+    const h = /height="([^"]+)"/.exec(svgStr);
+    if (vb) svgEl.setAttribute("viewBox", vb[1]);
+    if (w) svgEl.setAttribute("width", w[1]);
+    if (h) svgEl.setAttribute("height", h[1]);
+
+    const bw = Number(w?.[1] || 800);
+    const bh = Number(h?.[1] || 600);
+    const orientation = bw >= bh ? "landscape" : "portrait";
+    const pdf = new jsPDF({ unit: "mm", format: "a4", orientation });
+    const pageW = pdf.internal.pageSize.getWidth();
+    const pageH = pdf.internal.pageSize.getHeight();
+    const margin = 10;
+    const drawW = pageW - margin * 2;
+    const drawH = pageH - margin * 2;
+    const fitScale = Math.min(drawW / bw, drawH / bh);
+    const x = (pageW - bw * fitScale) / 2;
+    const y = (pageH - bh * fitScale) / 2;
+
+    await svg2pdf(svgEl, pdf, { x, y, width: bw * fitScale, height: bh * fitScale });
+    const d = new Date();
+    const ds = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    pdf.save(`map-journal-${ds}-vector.pdf`);
+    return true;
+  } finally {
+    dom.world.style.transform = prev;
+  }
+}
+
+async function exportFullMapRaster() {
+  if (!window.html2canvas) return;
+  const prev = dom.world.style.transform;
+  dom.world.style.transform = "translate(0px, 0px) scale(1)";
+  await new Promise((r) => requestAnimationFrame(r));
+
+  const { stage, nodes, minX, minY, maxX, maxY } = getMapBoundsInStagePx();
 
   const M = 80;
   const bw = Math.max(1, Math.ceil(maxX - minX + 2 * M));
@@ -628,6 +809,7 @@ async function exportFullMap() {
     c.style.margin = "0";
     if (el.style.width) c.style.width = el.style.width;
     if (el.style.transform) c.style.transform = el.style.transform;
+    if (el.style.opacity) c.style.opacity = el.style.opacity;
     root.appendChild(c);
   }
 
@@ -787,7 +969,7 @@ function onWheel(e) {
 function createBlock(x, y) {
   const w0 = state.uiMode === "mobile" ? Math.max(280, 320) : 320;
   const now = Date.now();
-  const block = { id: uid("b"), x, y, w: w0, text: "", createdAt: now, updatedAt: now };
+  const block = { id: uid("b"), x, y, w: w0, text: "", o: 1, createdAt: now, updatedAt: now };
   state.blocks.push(block);
   state.lastCreatedBlockId = block.id;
   renderBlock(block, true);
@@ -1022,6 +1204,7 @@ function renderBlock(block, focusEditor) {
   el.style.left = `${block.x}px`;
   el.style.top = `${block.y}px`;
   el.style.width = `${block.w}px`;
+  el.style.opacity = String(clamp(Number(block.o ?? 1), 0.05, 1));
   const dateLabel = el.querySelector(".node-date");
   if (dateLabel) dateLabel.textContent = formatDateHeader(block.createdAt);
   applyStyledTextToEditor(el.querySelector(".node-editor"), block.text);
@@ -1100,6 +1283,7 @@ function renderPhoto(photo, isNew) {
   el.style.top = `${photo.y}px`;
   el.style.width = `${photo.w}px`;
   el.style.transform = `rotate(${photo.r || 0}rad)`;
+  el.style.opacity = String(clamp(Number(photo.o ?? 1), 0.05, 1));
   el.querySelector("img").src = photo.src;
   const caption = el.querySelector(".photo-caption");
   if (!isNew && caption.textContent !== (photo.caption || "")) caption.textContent = photo.caption || "";
@@ -1188,6 +1372,7 @@ function setSelection(type, id) {
   dom.world.querySelectorAll(".photo").forEach((el) => {
     el.classList.toggle("selected", type === "photo" && el.dataset.id === id);
   });
+  syncEffectsUiFromSelection();
 }
 
 function clearSelection() {
@@ -1197,6 +1382,38 @@ function clearSelection() {
   const ae = document.activeElement;
   if (ae && ae.classList.contains("node-editor")) ae.blur();
   if (ae && ae.classList.contains("photo-caption")) ae.blur();
+  syncEffectsUiFromSelection();
+}
+
+function syncEffectsUiFromSelection() {
+  if (!dom.fxOpacity) return;
+  const sel = state.selected;
+  if (!sel) {
+    dom.fxOpacity.value = "100";
+    if (dom.fxOpacityVal) dom.fxOpacityVal.textContent = "100%";
+    state.effectsUi.selectionOpacity = 1;
+    return;
+  }
+  const t = getById(sel.type, sel.id);
+  const o = clamp(Number(t?.o ?? 1), 0.1, 1);
+  state.effectsUi.selectionOpacity = o;
+  const pct = Math.round(o * 100);
+  dom.fxOpacity.value = String(pct);
+  if (dom.fxOpacityVal) dom.fxOpacityVal.textContent = `${pct}%`;
+}
+
+function applySelectionOpacity() {
+  const sel = state.selected;
+  if (!sel) return;
+  const t = getById(sel.type, sel.id);
+  if (!t) return;
+  const next = clamp(Number(state.effectsUi.selectionOpacity) || 1, 0.1, 1);
+  t.o = next;
+  t.updatedAt = Date.now();
+  const cls = sel.type === "block" ? "node" : "photo";
+  const el = dom.world.querySelector(`.${cls}[data-id="${sel.id}"]`);
+  if (el) el.style.opacity = String(next);
+  queueSave();
 }
 
 function getById(type, id) {
@@ -1534,6 +1751,7 @@ function importPhoto(file) {
       w: 240,
       h: 180,
       r: 0,
+      o: 1,
       src: reader.result,
       caption: "",
       createdAt: now,
@@ -1584,6 +1802,7 @@ function importJournalJson(file) {
         y: Number(b.y) || 0,
         w: Math.max(getMinBlockWidth(), Number(b.w) || 320),
         text: typeof b.text === "string" ? b.text : "",
+        o: clamp(Number(b.o ?? 1) || 1, 0.1, 1),
         createdAt: Number(b.createdAt) || Date.now(),
         updatedAt: Number(b.updatedAt) || Date.now(),
       }));
@@ -1595,6 +1814,7 @@ function importJournalJson(file) {
         w: Math.max(130, Number(p.w) || 240),
         h: Math.max(100, Number(p.h) || 180),
         r: Number(p.r) || 0,
+        o: clamp(Number(p.o ?? 1) || 1, 0.1, 1),
         src: typeof p.src === "string" ? p.src : "",
         caption: typeof p.caption === "string" ? p.caption : "",
         createdAt: Number(p.createdAt) || Date.now(),
@@ -1615,6 +1835,7 @@ function importJournalJson(file) {
       renderAll();
       updateZoomLabel();
       updateMinimapVisibility();
+      syncEffectsUiFromSelection();
       queueSave();
     } catch (_e) {
       window.alert("Impossible de lire le JSON.");
